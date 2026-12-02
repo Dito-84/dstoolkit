@@ -322,9 +322,9 @@ class CategoryEncoder(_FrameTransformer):
             known = self.categories_[col]
             values = X[col]
             if self.rare_.get(col):    # rare and unseen categories join the "Other" group
-                values = values.where(values.isna() | values.isin(known), self.other_label)
                 if isinstance(values.dtype, pd.CategoricalDtype):
-                    values = values.astype(object)
+                    values = values.astype(object)     # first: a category column can't take a new value
+                values = values.where(values.isna() | values.isin(known), self.other_label)
             unseen = sorted(set(X[col].dropna().unique()) - set(known) - set(self.rare_.get(col, [])), key=str)
             if self.rare_.get(col):
                 unseen = []            # they're in the "Other" group

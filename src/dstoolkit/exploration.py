@@ -95,9 +95,23 @@ def show_eda(var_data: pd.Series) -> None:
     )
 
 
+def _numbers(var_data: pd.Series, need: int = 1, chart: str = "This chart") -> pd.Series:
+    """The values to draw: blanks dropped, True/False as 1/0. Raises a clear error instead of matplotlib's
+    or SciPy's (KeyError: 0, zero-size array, ...) when there's nothing to draw."""
+    data = pd.Series(var_data).dropna()
+    if pd.api.types.is_bool_dtype(data):
+        data = data.astype(int)
+    if not pd.api.types.is_numeric_dtype(data):
+        raise TypeError(f"{chart} needs numbers, but {_label(pd.Series(var_data), 'the data')!r} holds "
+                        f"{data.dtype} values; use show_counts() for categories")
+    if len(data) < need:
+        raise ValueError(f"{chart} needs at least {need} value(s) that aren't missing; got {len(data)}")
+    return data
+
+
 def show_eda_table(var_data: pd.Series, decimals: int = 2) -> Figure:
     """Draw the .describe() statistics for a Series as a table figure."""
-    data = var_data.dropna()
+    data = _numbers(var_data, need=0, chart="show_eda_table()")   # an empty table (count 0) is still a table
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots()
     ax.axis("off")
@@ -124,7 +138,7 @@ def _trim_density(ax: Axes, data: pd.Series) -> None:
 
 def show_histogram(var_data: pd.Series, title: str = "Data Distribution") -> Figure:
     """Histogram with mean, median and mode lines."""
-    data = var_data.dropna()
+    data = _numbers(var_data, chart="show_histogram()")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(10, 4))
     ax.hist(data)
@@ -138,7 +152,7 @@ def show_histogram(var_data: pd.Series, title: str = "Data Distribution") -> Fig
 
 def show_distribution(var_data: pd.Series, title: str = "Data Distribution") -> Figure:
     """Histogram (with center lines) stacked above a horizontal boxplot."""
-    data = var_data.dropna()
+    data = _numbers(var_data, chart="show_distribution()")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(2, 1, figsize=(12.8, 7.2), sharex=True)
     ax[0].hist(data)
@@ -153,7 +167,7 @@ def show_distribution(var_data: pd.Series, title: str = "Data Distribution") -> 
 
 def show_density(var_data: pd.Series, title: str = "Data Density") -> Figure:
     """Kernel density curve with mean and median lines."""
-    data = var_data.dropna()
+    data = _numbers(var_data, need=2, chart="show_density()")       # a density curve needs two values
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(10, 4))
     data.plot.density(ax=ax)
@@ -166,7 +180,7 @@ def show_density(var_data: pd.Series, title: str = "Data Density") -> Figure:
 
 def show_distribution_profile(var_data: pd.Series, title: str = "Data Distribution") -> Figure:
     """2x2 overview: histogram, density curve, boxplot and summary table."""
-    data = var_data.dropna()
+    data = _numbers(var_data, need=2, chart="show_distribution_profile()")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(2, 2, figsize=(12.8, 7.2))
 
@@ -197,6 +211,9 @@ def fit_line(x: pd.Series, y: pd.Series) -> tuple[float, float, Callable[[float]
     from scipy import stats  # imported on first use; scipy is slow to import
 
     pairs = pd.concat([pd.Series(x).rename("x"), pd.Series(y).rename("y")], axis=1).dropna()
+    if pairs["x"].nunique() < 2:
+        # SciPy raises on some versions and returns NaN on others; say so the same way everywhere
+        raise ValueError("fit_line() needs at least two different x values (with y present) to fit a line")
     result = stats.linregress(pairs["x"], pairs["y"])
     m, b = float(result.slope), float(result.intercept)
 
@@ -224,6 +241,8 @@ def show_counts(var_data: pd.Series, top: int = 15, include_missing: bool = True
     counts = var_data.astype("object").where(var_data.notna(), "(missing)") if include_missing \
         else var_data.dropna().astype("object")
     counts = counts.value_counts()
+    if counts.empty:
+        raise ValueError(f"{_label(var_data, 'The data')!r} has no values to count")
     missing = counts.pop("(missing)") if "(missing)" in counts.index else None
     if len(counts) > top:
         rest = counts.iloc[top:]

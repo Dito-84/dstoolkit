@@ -1033,6 +1033,8 @@ def _reads_like_a_note(value: Any, column: pd.Series) -> bool:
     present = column.dropna()
     if present.empty or not (pd.api.types.is_object_dtype(present) or pd.api.types.is_string_dtype(present)):
         return True                               # words under numbers, dates or True/False
+    if not any(isinstance(v, str) for v in present):
+        return True                               # the same, in an object column the note turned to text
     text = present.astype(str).str.strip()
     numbers = pd.to_numeric(text.str.replace(",", "", regex=False), errors="coerce").notna().mean()
     if max(float(numbers), float(text.str.match(DATE_PATTERN).mean())) >= 0.9:
