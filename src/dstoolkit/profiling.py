@@ -42,7 +42,6 @@ if TYPE_CHECKING:  # matplotlib loads only when a report draws a chart
 
 from .cleaning import (
     DATE_PATTERN,
-    DOB_NAME_HINTS,
     ID_DISTINCT_SHARE,
     ID_MIN_DISTINCT,
     NUMERIC_DATE,
@@ -51,6 +50,7 @@ from .cleaning import (
     _date_order,
     _is_numeric_identifier,
     _is_yes_no,
+    _names_birth_date,
     _normalized,
     _offset_kind,
     _parse_dates,
@@ -323,7 +323,7 @@ class Profile:
             raise ValueError(f"time_column must be a date column that can be read safely; {time_column!r} isn't one")
         if time_column is not None and time_column not in features:
             raise ValueError(f"time_column {time_column!r} is left out of the features (a leak, or dropped)")
-        births = [n for n in date_features if any(h in n.lower().replace(" ", "_") for h in DOB_NAME_HINTS)]
+        births = [n for n in date_features if _names_birth_date(n)]
         others = [n for n in date_features if n not in births]
         on = time_column if time_column is not None else (others[0] if others else None)
         ages = {f"age_at_{on}": (b, on) for b in births} if on is not None and len(births) == 1 else \
@@ -1212,7 +1212,7 @@ def _profile_column(series: pd.Series, name: str, charts: bool, max_categories: 
                     suggest("type", "medium", "Dates stored as text; convert to dates so they sort, filter "
                             "and subtract correctly.", "to_datetime")
             col.stats = {"earliest": dates.min(), "latest": dates.max(), "unparseable": int(dates.isna().sum())}
-            if order != "conflict" and any(h in name.lower().replace(" ", "_") for h in DOB_NAME_HINTS):
+            if order != "conflict" and _names_birth_date(name):
                 suggest("derive", "low", "Looks like a date of birth; derive an age column.", "add_age")
         elif kind == "text":
             col.stats["avg length"] = float(values.astype(str).str.len().mean())

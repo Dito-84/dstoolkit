@@ -137,6 +137,14 @@ def _position(df: pd.DataFrame, column: str) -> int:
     return loc
 
 
+def _names_birth_date(name: Any) -> bool:
+    """dob, date_of_birth, "Birth Date", PatientDOB: a hint as a whole part of the name, so adobe_license or
+    dobutamine_dose don't count."""
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(name)).lower()     # PatientDOB -> patient_dob
+    text = "_" + "_".join(re.findall(r"[a-z0-9]+", text)) + "_"
+    return any(f"_{hint}_" in text for hint in DOB_NAME_HINTS)
+
+
 def _is_numeric_identifier(series: pd.Series, name: Any = None) -> bool:
     """Whole numbers that label rows rather than measure something: patient or encounter IDs,
     record numbers, ZIP codes stored as numbers. Named like an identifier, or (with more than 50
@@ -794,7 +802,7 @@ def find_outliers(df: pd.DataFrame, columns: Sequence[str] | None = None, method
     flags = pd.DataFrame(False, index=df.index, columns=columns)
     for col in columns:
         low, high = _bounds(df[col], method, threshold)
-        flags[col] = (df[col] < low) | (df[col] > high)
+        flags[col] = ((df[col] < low) | (df[col] > high)).fillna(False).astype(bool)   # NA in nullable columns
     return flags
 
 
@@ -963,8 +971,7 @@ def add_age_column(df: pd.DataFrame, dob_column: str | None = None,
     after the as_of date; the summary says how many.
     """
     if dob_column is None:
-        candidates = [c for c in df.columns
-                      if any(h in str(c).lower().replace(" ", "_") for h in DOB_NAME_HINTS)]
+        candidates = [c for c in df.columns if _names_birth_date(c)]
         if not candidates:
             raise KeyError("No date-of-birth column found; pass dob_column=")
         dob_column = candidates[0]
