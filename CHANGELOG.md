@@ -4,8 +4,9 @@ Every user-facing change, newest first. Dates (UTC) are when the GitHub release 
 
 **Versions and deprecations.** dstoolkit is before 1.0, so a minor version (0.17.0) may change behaviour, and each one says what changed under **Changed**; patch versions (0.16.1) only fix bugs or speed things up. A function that's going away first gives a `DeprecationWarning` for at least one minor version, with what to use instead, and is listed under **Deprecated**. The validation rule format stays experimental until 1.0.
 
-## Unreleased
+## 0.17.1 (unreleased)
 
+- **Fixed: `compare(identifiers=[...])` is honoured for text IDs in a small batch.** A text column is read as an identifier when it has more than `max_categories` distinct values, so 500 UUIDs in the reference were an identifier but 30 in a new batch were categories, and the column was "major: type changed" even when you named it in `identifiers=`. A text column you name is now an identifier on both sides; numbers turning into text in an identifier column are still a type change. With default arguments nothing changes, which a new test checks against output recorded on 0.17.0, including a UUID column.
 - **Docs:** [docs/design-decisions.md](docs/design-decisions.md) covers 0.16 and 0.17: time zones and daylight saving (new entry 4), row labels that repeat, whole-number identifiers and PSI smoothing in the drift entry, matplotlib staying out of the import, the deprecation policy, and how releases reach PyPI (new entry 16). The README's summary adds a line on releases.
 
 ## 0.17.0
