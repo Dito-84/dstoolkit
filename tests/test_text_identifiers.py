@@ -1,4 +1,4 @@
-"""compare() and text identifiers such as UUIDs and FHIR references (0.17.1).
+"""compare() and text identifiers such as UUIDs and FHIR references (0.17.1, 0.18.0).
 
 Each case is a small made-up frame whose right answer is known.
 """
@@ -59,3 +59,36 @@ def test_chosen_identifier_still_reports_blanks():
     assert r["status"] == "major" and "blanks 0.0% → 33.3%" in r["issues"]
     assert "type changed" not in r["issues"]
 
+
+
+# ---------- 0.18.0: text identifiers are judged on the reference ----------
+
+def test_small_batch_of_text_ids_isnt_a_type_change_by_default():
+    # 0.17.x: "major: type changed: identifier or free text → category" on every small upload
+    ref, cur = pd.DataFrame({"id": uids(0, 500)}), pd.DataFrame({"id": uids(1000, 30)})
+    r = row(dst.compare(ref, cur, verbose=False), "id")
+    assert r["status"] == "stable" and r["kind"] == "identifier or free text"
+    assert "type changed" not in r["issues"]
+
+
+def test_free_text_arriving_in_a_code_column_is_still_a_type_change():
+    # The reference decides: 3 codes before, 500 distinct values after is a real change, not an identifier
+    ref = pd.DataFrame({"code": ["A", "B", "C"] * 100})
+    cur = pd.DataFrame({"code": uids(0, 500)})
+    r = row(dst.compare(ref, cur, verbose=False), "code")
+    assert r["status"] == "major"
+    assert "type changed: category → identifier or free text" in r["issues"]
+
+
+def test_text_ids_are_judged_on_the_reference_when_identifiers_lists_other_columns():
+    # a list only chooses whole-number IDs; text IDs are still found from the reference
+    ref = pd.DataFrame({"id": uids(0, 500), "n": np.arange(500)})
+    cur = pd.DataFrame({"id": uids(1000, 30), "n": np.arange(30)})
+    r = row(dst.compare(ref, cur, identifiers=["n"], verbose=False), "id")
+    assert r["status"] == "stable" and r["kind"] == "identifier or free text"
+
+
+def test_small_batch_of_ids_that_turned_into_numbers_is_still_a_type_change():
+    ref, cur = pd.DataFrame({"id": uids(0, 500)}), pd.DataFrame({"id": np.arange(30)})
+    r = row(dst.compare(ref, cur, verbose=False), "id")
+    assert r["status"] == "major" and "type changed: identifier or free text → number" in r["issues"]
