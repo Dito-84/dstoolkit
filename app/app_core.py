@@ -41,10 +41,11 @@ class AppError(ValueError):
 
 # ---------- reading files ----------
 
-def _decode(data: bytes) -> str:
+def _decode(data: bytes) -> tuple[str, str]:
+    """(text, the encoding that read it)."""
     for encoding in ("utf-8-sig", "cp1252", "latin-1"):
         try:
-            return data.decode(encoding)
+            return data.decode(encoding), encoding
         except UnicodeDecodeError:
             continue
     raise AppError("Couldn't read the file's text encoding.")  # pragma: no cover
@@ -59,23 +60,32 @@ def _delimiter(sample: str) -> str:
 
 def read_table(name: str, data: bytes) -> pd.DataFrame:
     """Read a CSV/TSV/TXT or Excel (.xlsx) file into a DataFrame."""
+    return _read(name, data)[0]
+
+
+def _read(name: str, data: bytes) -> tuple[pd.DataFrame, str]:
+    """(the table, the pandas call that reads the same file the same way, for the downloadable script)."""
     suffix = PurePath(name).suffix.lower()
+    file = PurePath(name).name or "data.csv"
     if not data:
         raise AppError("The file is empty.")
     if suffix in (".xlsx", ".xlsm"):
         try:
             df = pd.read_excel(io.BytesIO(data), na_values=EXTRA_NA)
+            reader = f"pd.read_excel({file!r}, na_values={EXTRA_NA!r})"
         except ImportError as err:  # pragma: no cover - only in a browser without openpyxl
             raise AppError("Excel support didn't load; save the sheet as CSV and try again.") from err
     elif suffix == ".xls":
         raise AppError("Old .xls files aren't supported; save as .xlsx or .csv and try again.")
     elif suffix in (".csv", ".tsv", ".txt", ""):
-        text = _decode(data)
+        text, encoding = _decode(data)
+        sep = _delimiter(text[:65536])
         try:
-            df = pd.read_csv(io.StringIO(text), sep=_delimiter(text[:65536]), na_values=EXTRA_NA,
-                             skipinitialspace=True)
+            df = pd.read_csv(io.StringIO(text), sep=sep, na_values=EXTRA_NA, skipinitialspace=True)
         except (pd.errors.ParserError, pd.errors.EmptyDataError) as err:
             raise AppError(f"Couldn't read this as a table: {err}") from err
+        reader = (f"pd.read_csv({file!r}, sep={sep!r}, encoding={encoding!r}, na_values={EXTRA_NA!r}, "
+                  f"skipinitialspace=True)")
     else:
         raise AppError(f"Unsupported file type '{suffix}'. Use .csv, .tsv, .txt or .xlsx.")
 
@@ -86,7 +96,8 @@ def read_table(name: str, data: bytes) -> pd.DataFrame:
                        "Use dstoolkit in Python for files this large.")
     if df.columns.duplicated().any():
         df.columns = _dedupe(df.columns.astype(str).tolist())
-    return df
+        reader += f"\ndf.columns = {list(df.columns)!r}   # repeated names made unique, as in the app"
+    return df, reader
 
 
 def _dedupe(names: list[str]) -> list[str]:
@@ -107,13 +118,13 @@ def _dedupe(names: list[str]) -> list[str]:
 def analyze(name: str, data: bytes) -> str:
     """Read and profile a file. Returns JSON for the page."""
     try:
-        df = read_table(name, bytes(data))
+        df, reader = _read(name, bytes(data))
         # related=False: the related-columns section needs SciPy, which the page doesn't load
         # (a large extra download on every first visit)
         report = dst.profile(df, title=PurePath(name).name or "Dataset", related=False)
     except AppError as err:
         return json.dumps({"ok": False, "error": str(err)})
-    _state.update(name=PurePath(name).name or "data.csv", df=df, report=report)
+    _state.update(name=PurePath(name).name or "data.csv", df=df, report=report, reader=reader)
     suggestions = [{
         "id": i, "column": s.column, "severity": s.severity, "message": s.message,
         "step": s.step, "actionable": s.action is not None,
@@ -178,10 +189,7 @@ def _clean_name(name: str) -> str:
 
 def _script(steps: str) -> str:
     """A complete script: read the original file, apply the steps, save the result."""
-    name = _state["name"]
-    reader = (f"pd.read_excel({name!r}, na_values={EXTRA_NA!r})"
-              if PurePath(name).suffix.lower() in (".xlsx", ".xlsm")
-              else f"pd.read_csv({name!r}, na_values={EXTRA_NA!r})")
+    name, reader = _state["name"], _state["reader"]
     body = [line for line in steps.splitlines() if not line.startswith("import ")]
     while body and not body[0].strip():
         body.pop(0)

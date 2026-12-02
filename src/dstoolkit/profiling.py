@@ -190,6 +190,7 @@ class Profile:
 
         suggestions: only include these (e.g. the ones a user ticked); default all.
         """
+        _check_name(df_name)
         chosen = self.suggestions if suggestions is None else list(suggestions)
         lines = self._code_lines(df_name, chosen)
         header = ["import pandas as pd"] if any("pd." in line for line in lines) else []
@@ -211,7 +212,8 @@ class Profile:
             if action == "remove_duplicates":
                 lines.append(f"{d} = dst.remove_duplicates({d})")
             elif action == "drop_rows":
-                lines.append(f"{d} = {d}.drop(index={list(options['rows'])!r})   # notes at the end of the file")
+                count = len(options["rows"])     # by position: a data row may share a notes row's label
+                lines.append(f"{d} = {d}.iloc[:-{count}]   # the last {count} row(s): notes at the end of the file")
             elif action == "clean_column_names":
                 lines.append(f"{d} = dst.clean_column_names({d})   # last, so the steps above can use the old names")
             elif action == "drop":
@@ -253,7 +255,7 @@ class Profile:
         conversions = ("dst.to_boolean(", "dst.to_datetime_columns(", "pd.to_numeric(", "dst.standardize_labels(")
         ordered = [line for line in lines if any(c in line for c in conversions)] + \
                   [line for line in lines if not any(c in line for c in conversions)]
-        opening = [line for line in ordered if ".drop(index=" in line]    # notes rows go before anything else
+        opening = [line for line in ordered if "notes at the end of the file" in line]   # before anything else
         closing = [line for line in ordered if "clean_column_names" in line]
         return opening + [line for line in ordered if line not in opening and line not in closing] + closing
 
@@ -290,6 +292,7 @@ class Profile:
         t = self.target
         if t is None:
             raise ValueError("pipeline() needs to know what the model predicts: profile(df, target='column')")
+        _check_name(df_name)
         d = df_name
         kinds = {c.name: c.kind for c in self.columns}
         by_action: dict[str, list[Suggestion]] = {}
@@ -394,10 +397,10 @@ class Profile:
         elif grouped and classify:
             splitter = "StratifiedGroupKFold"
             folds = (f"{splitter}(5, shuffle=True, random_state=0)   "
-                     f"# each {grouped} in one fold only; class shares kept as far as possible")
+                     f"# each {_said(grouped)} in one fold only; class shares kept as far as possible")
         elif grouped:
             splitter = "GroupKFold"
-            folds = f"{splitter}(5)   # each {grouped} in one fold only"
+            folds = f"{splitter}(5)   # each {_said(grouped)} in one fold only"
         elif classify:
             splitter = "StratifiedKFold"
             folds = f"{splitter}(5, shuffle=True, random_state=0)   # keeps each class's share in every fold"
@@ -429,8 +432,8 @@ class Profile:
             lines += [f"{d}[{f'{c}_missing'!r}] = {d}[{c!r}].isna().astype(int)" for c in flags]
         offered = [str(c) for c in t.missingness["column_2"] if c not in t.leaks and c not in flags]
         if offered:
-            lines.append(f"# Blanks related to the target: {', '.join(offered)}. To keep one as a flag, pass "
-                         f"pipeline(missing_flags=[...]),")
+            lines.append(f"# Blanks related to the target: {', '.join(map(_said, offered))}. To keep one as a flag, "
+                         f"pass pipeline(missing_flags=[...]),")
             lines.append("# but only if the blank was known before the outcome; otherwise the flag leaks the answer")
         lines += ["", "# 2. Features and target"]
         listed: set[str] = set()
@@ -438,11 +441,11 @@ class Profile:
             fresh = [n for n in names if n not in listed]
             listed.update(fresh)
             if fresh:
-                lines.append(f"# Left out ({why}): {', '.join(fresh)}")
+                lines.append(f"# Left out ({why}): {', '.join(map(_said, fresh))}")
         lines += [f"X = {d}[{features!r}]", f"y = {d}[{t.name!r}]",
-                  *([f"groups = {d}[{grouped!r}]   # rows of the same {grouped} stay together"]
+                  *([f"groups = {d}[{grouped!r}]   # rows of the same {_said(grouped)} stay together"]
                     if grouped and time_column is None else []),
-                  *([f"# Split by {time_column}: a returning {grouped} can be in training and test data, "
+                  *([f"# Split by {_said(time_column)}: a returning {_said(grouped)} can be in training and test data, "
                      f"as happens in practice"] if grouped and time_column is not None else []),
                   "",
                   "# 3. Steps that learn from the data: inside the pipeline, refitted on each training fold",
@@ -729,7 +732,7 @@ def profile(df: pd.DataFrame, title: str = "Dataset profile", charts: bool = Tru
         suggestions.append(Suggestion(None, "duplicates", "high",
                                       f"{duplicates:,} duplicate row(s).", "remove_duplicates"))
     if footer:
-        filled = int(original.loc[footer].notna().sum(axis=1).max())
+        filled = int(original.iloc[len(original) - len(footer):].notna().sum(axis=1).max())
         suggestions.insert(0, Suggestion(None, "duplicates", "high",
                                       f"The last {len(footer):,} row(s) are almost empty (at most {filled} of "
                                       f"{original.shape[1]} columns filled), unlike the rest of the data: probably "
@@ -976,6 +979,18 @@ def _profile_target(df: pd.DataFrame, target: Hashable, task: str,
                                   f"dst.MissingFiller(add_indicator=[{column!r}])."))
     return TargetProfile(name=name, task=kind, missing=missing, classes=classes, features=features,
                          missingness=missingness, leaks=leaks, untested=untested, after_outcome=declared), out
+
+
+def _said(name: Any) -> str:
+    """A column name as it can appear in a generated comment: names with line breaks or other control
+    characters are written as Python literals, so they can't end the comment and become code."""
+    text = str(name)
+    return repr(text) if any(ch.isspace() and ch != " " or not ch.isprintable() for ch in text) else text
+
+
+def _check_name(df_name: str) -> None:
+    if not isinstance(df_name, str) or not df_name.isidentifier():
+        raise ValueError(f"df_name must be a Python variable name, got {df_name!r}")
 
 
 def _footer_rows(df: pd.DataFrame) -> list[Any]:
