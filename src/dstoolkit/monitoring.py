@@ -80,6 +80,8 @@ def compare(reference: pd.DataFrame, current: pd.DataFrame, columns: Sequence[Ha
                  A list names the columns to treat as identifiers and turns the
                  automatic check for whole numbers off ([] compares every number
                  column); text identifiers are still found by max_categories.
+                 A text column you name stays an identifier even in a batch too
+                 small to look like one (30 UUIDs read as 30 categories).
 
     Returns one row per column, the biggest changes first: status ("major",
     "moderate", "stable", "added" or "removed"), the kind of data, the shift
@@ -162,12 +164,19 @@ def _kind(series: pd.Series, max_categories: int) -> str:
     return "category"
 
 
+def _is_text(kind: str, series: pd.Series) -> bool:
+    """True for text columns, whichever kind _kind() gave them (True/False columns are categories, not text)."""
+    return kind == "identifier or free text" or (kind == "category" and not pd.api.types.is_bool_dtype(series))
+
+
 def _compare_column(col: Any, before: pd.Series, after: pd.Series, max_categories: int,
                     identifier: bool | None = None) -> dict[str, Any]:
     kind_before, kind_after = _kind(before, max_categories), _kind(after, max_categories)
     # Whole-number IDs: found automatically from the reference (identifier=None), or as the caller chose
     is_id = _is_numeric_identifier(before, col) if identifier is None else identifier
-    if is_id and kind_before == kind_after:
+    if is_id and (kind_before == kind_after or (_is_text(kind_before, before) and _is_text(kind_after, after))):
+        # Text IDs read as categories in a batch with few rows (<= max_categories distinct): that's not a type
+        # change. Numbers turning into text still are.
         kind_before = kind_after = "identifier or free text"
     blanks_before = float(before.isna().mean()) if len(before) else 0.0
     blanks_after = float(after.isna().mean()) if len(after) else 0.0
