@@ -197,6 +197,9 @@ def _compare_column(col: Any, before: pd.Series, after: pd.Series, max_categorie
     if "empty" not in (kind_before, kind_after) and kind_before != kind_after:
         issues.append(f"type changed: {kind_before} → {kind_after}")
         worse("major")
+    elif kind_before == "empty" and kind_after != "empty":
+        issues.append("no values in the reference data, so nothing to compare with")
+        worse("moderate")
 
     change = blanks_after - blanks_before
     if abs(change) >= BLANKS_MODERATE:

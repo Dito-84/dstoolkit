@@ -105,3 +105,42 @@ def test_date_features_explain_time_zone_mismatches():
                        "adm": pd.to_datetime(["2024-05-05 10:00"]).tz_localize("America/New_York")})
     with pytest.raises(TypeError, match="with and without a time zone"):
         dst.DateFeatures(columns=[], ages={"age": ("dob", "adm")}).fit(df)
+
+
+# ---------- small items ----------
+
+@pytest.mark.parametrize("name, expected", [
+    ("dob", True), ("DOB", True), ("date_of_birth", True), ("Date of Birth", True), ("PatientDOB", True),
+    ("BirthDate", True), ("birthday", True), ("patient_dob", True),
+    ("adobe_license", False), ("dobutamine_dose", False), ("doberman", False),   # "dob" inside a word
+])
+def test_birth_date_columns_are_found_by_whole_name_parts(name, expected):
+    from dstoolkit.cleaning import _names_birth_date
+    assert _names_birth_date(name) is expected
+
+
+def test_add_age_column_skips_a_column_that_only_contains_dob():
+    # Before 0.18.0 "adobe_license" was picked as the birth date, because it contains "dob"
+    df = pd.DataFrame({"adobe_license": ["2020-01-01"], "date_of_birth": ["1980-05-05"]})
+    out = dst.add_age_column(df, as_of="2024-01-01", verbose=False)
+    assert out["age"].tolist() == [43]
+    assert list(out.columns) == ["adobe_license", "date_of_birth", "age"]
+
+
+def test_missing_values_are_never_outliers_in_nullable_columns():
+    df = pd.DataFrame({"n": pd.array([1, 2, 3, None, 100], dtype="Int64")})
+    flags = dst.find_outliers(df)
+    assert flags["n"].dtype == bool
+    assert flags["n"].tolist() == [False, False, False, False, True]
+
+
+def test_compare_flags_a_column_with_no_reference_values():
+    # Before 0.18.0 a reference with no rows gave "stable" and no issue, though nothing was compared
+    ref = pd.DataFrame({"x": pd.Series([], dtype=float)})
+    cur = pd.DataFrame({"x": np.arange(50.0)})
+    row = dst.compare(ref, cur, verbose=False).set_index("column").loc["x"]
+    assert row["status"] == "moderate"
+    assert "no values in the reference data" in row["issues"]
+    blank = pd.DataFrame({"x": pd.Series([np.nan] * 50, dtype=float)})      # all blank: the blanks rule says major
+    row = dst.compare(blank, cur, verbose=False).set_index("column").loc["x"]
+    assert row["status"] == "major" and "no values in the reference data" in row["issues"]
