@@ -206,3 +206,34 @@ def test_notes_under_true_false_values_are_found():
 def test_compare_lists_a_repeated_column_once():
     df = pd.DataFrame({"a": [1.0, 2.0, 3.0]})
     assert dst.compare(df, df, columns=["a", "a"], verbose=False)["column"].tolist() == ["a"]
+
+
+# ---------- third scan: the same answer on pandas 2 and 3 ----------
+
+def test_tied_spellings_keep_the_one_seen_first():
+    # pandas 2 and 3 order equal counts differently, so the "most common" spelling of a tie (and so the
+    # cleaned values) depended on the pandas version
+    df = pd.DataFrame({"sex": ["female", "FEMALE", "Male", "FEMALE", "female", "Male"]})
+    report = dst.profile(df, charts=False, related=False)
+    labels = next(s for s in report.suggestions if s.action == "standardize").options["labels"]
+    assert list(labels) == ["Male", "female"]                   # "female" and "FEMALE" tie at 2; "female" is first
+    from dstoolkit.cleaning import _standard_spellings
+    other_order = pd.Series(["FEMALE", "female", "Male", "female", "FEMALE", "Male"])
+    assert _standard_spellings(other_order)[0] == ["FEMALE", "Male"]          # here "FEMALE" comes first
+
+
+def test_new_values_with_equal_counts_are_listed_in_value_order():
+    ref = pd.DataFrame({"code": ["A"] * 40})
+    cur = pd.DataFrame({"code": ["A"] * 20 + ["Q", "B", "M", "Q", "B", "M"] * 2})
+    row = dst.compare(ref, cur, verbose=False).set_index("column").loc["code"]
+    assert row["new_categories"] == ["B", "M", "Q"]
+
+
+def test_filling_an_object_column_keeps_it_object():
+    # pandas 2 turned this column into float64 while filling it; pandas 3 kept it object
+    df = pd.DataFrame({"v": pd.Series([3.5, None, 3.5, 2, 3.5], dtype=object), "x": [1.0, 2, 3, 4, 5]})
+    out = dst.fill_missing(df, verbose=False)
+    assert out["v"].dtype == object and out["v"].tolist() == [3.5, 3.5, 3.5, 2, 3.5]
+    pytest.importorskip("sklearn")
+    filled = dst.MissingFiller().fit(df).transform(df)
+    assert filled["v"].dtype == object

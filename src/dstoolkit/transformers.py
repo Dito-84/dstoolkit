@@ -55,6 +55,7 @@ from .cleaning import (
     _bounds,
     _calendar_days,
     _category_order,
+    _fill_keeping_type,
     _fill_numeric,
     _position,
 )
@@ -205,7 +206,7 @@ class MissingFiller(_FrameTransformer):
             else:
                 if isinstance(result[col].dtype, pd.CategoricalDtype) and value not in result[col].cat.categories:
                     result[col] = result[col].cat.add_categories([value])
-                result[col] = result[col].fillna(value)
+                result[col] = _fill_keeping_type(result[col], value)
         return result
 
     def _output_names(self, names: list[Any]) -> list[Any]:
