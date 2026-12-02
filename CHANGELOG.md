@@ -4,6 +4,10 @@ Every user-facing change, newest first. Dates (UTC) are when the GitHub release 
 
 **Versions and deprecations.** dstoolkit is before 1.0, so a minor version (0.17.0) may change behaviour, and each one says what changed under **Changed**; patch versions (0.16.1) only fix bugs or speed things up. A function that's going away first gives a `DeprecationWarning` for at least one minor version, with what to use instead, and is listed under **Deprecated**. The validation rule format stays experimental until 1.0.
 
+## 0.18.0 (unreleased)
+
+- **Changed: `compare()` judges text identifiers on the reference data.** A text column with more than `max_categories` distinct values (at least 20% distinct) was judged on each side separately, so a reference of 500 UUIDs and a new batch of 30 gave "major: type changed: identifier or free text → category" on every small upload. If the reference reads it as an identifier, the new batch's IDs now are too, the same way whole-number IDs already worked. The other way round is still a type change: a code column with 3 values in the reference that receives 500 distinct values is "major". Large batches and columns whose kind matches on both sides give the same output as before (the recorded-output test is unchanged).
+
 ## 0.17.1 (unreleased)
 
 - **Fixed: `compare(identifiers=[...])` is honoured for text IDs in a small batch.** A text column is read as an identifier when it has more than `max_categories` distinct values, so 500 UUIDs in the reference were an identifier but 30 in a new batch were categories, and the column was "major: type changed" even when you named it in `identifiers=`. A text column you name is now an identifier on both sides; numbers turning into text in an identifier column are still a type change. With default arguments nothing changes, which a new test checks against output recorded on 0.17.0, including a UUID column.

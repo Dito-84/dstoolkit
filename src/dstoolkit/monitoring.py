@@ -69,8 +69,10 @@ def compare(reference: pd.DataFrame, current: pd.DataFrame, columns: Sequence[Ha
     max_categories: text columns with more distinct values than this, that are
                     also distinct in at least 20% of rows, are treated as
                     identifiers or free text (patient IDs, names, notes): only
-                    their type and blanks are compared. Codes with many values
-                    that repeat (diagnosis codes) are still compared.
+                    their type and blanks are compared. Judged on the reference,
+                    so a small new batch of the same IDs isn't a type change.
+                    Codes with many values that repeat (diagnosis codes) are
+                    still compared.
     identifiers: columns that label rows rather than measure something, so their
                  distribution isn't compared (only type and blanks). Default:
                  found automatically: the text columns above, and whole-number
@@ -80,8 +82,8 @@ def compare(reference: pd.DataFrame, current: pd.DataFrame, columns: Sequence[Ha
                  A list names the columns to treat as identifiers and turns the
                  automatic check for whole numbers off ([] compares every number
                  column); text identifiers are still found by max_categories.
-                 A text column you name stays an identifier even in a batch too
-                 small to look like one (30 UUIDs read as 30 categories).
+                 Name text columns the reference doesn't show as identifiers,
+                 such as references that repeat (Patient/<uuid> on every row).
 
     Returns one row per column, the biggest changes first: status ("major",
     "moderate", "stable", "added" or "removed"), the kind of data, the shift
@@ -174,6 +176,10 @@ def _compare_column(col: Any, before: pd.Series, after: pd.Series, max_categorie
     kind_before, kind_after = _kind(before, max_categories), _kind(after, max_categories)
     # Whole-number IDs: found automatically from the reference (identifier=None), or as the caller chose
     is_id = _is_numeric_identifier(before, col) if identifier is None else identifier
+    # Text identifiers are judged on the reference, like whole numbers: a new batch with few rows has few
+    # distinct values, but that doesn't make its IDs categories. (A code column that starts receiving free
+    # text is still a type change, because the reference read it as categories.)
+    is_id = is_id or kind_before == "identifier or free text"
     if is_id and (kind_before == kind_after or (_is_text(kind_before, before) and _is_text(kind_after, after))):
         # Text IDs read as categories in a batch with few rows (<= max_categories distinct): that's not a type
         # change. Numbers turning into text still are.
