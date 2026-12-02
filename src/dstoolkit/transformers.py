@@ -474,6 +474,11 @@ class DateFeatures(_FrameTransformer):
         not_dates = sorted({str(c) for c in used if not pd.api.types.is_datetime64_any_dtype(X[c])})
         if not_dates:
             raise TypeError(f"Not date columns: {not_dates}. Convert them first with dst.to_datetime_columns()")
+        mixed = [f"{a}/{b}" for a, b in self._pairs().values()
+                 if isinstance(X[a].dtype, pd.DatetimeTZDtype) != isinstance(X[b].dtype, pd.DatetimeTZDtype)]
+        if mixed:
+            raise TypeError(f"Dates with and without a time zone can't be compared: {mixed}. Give both columns a "
+                            f"time zone (.dt.tz_localize(...)) or neither (.dt.tz_localize(None))")
         clashes = [n for n in self._new_names(dates) if n in X.columns]
         if clashes:
             raise ValueError(f"Columns already exist: {clashes}")
