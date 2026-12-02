@@ -9,7 +9,7 @@ Every user-facing change, newest first. Dates (UTC) are when the GitHub release 
 - **Fixed: `compare(identifiers=[...])` is honoured for text IDs in a small batch.** A text column is read as an identifier when it has more than `max_categories` distinct values, so 500 UUIDs in the reference were an identifier but 30 in a new batch were categories, and the column was "major: type changed" even when you named it in `identifiers=`. A text column you name is now an identifier on both sides; numbers turning into text in an identifier column are still a type change. With default arguments nothing changes, which a new test checks against output recorded on 0.17.0, including a UUID column.
 - **Docs:** [docs/design-decisions.md](docs/design-decisions.md) covers 0.16 and 0.17: time zones and daylight saving (new entry 4), row labels that repeat, whole-number identifiers and PSI smoothing in the drift entry, matplotlib staying out of the import, the deprecation policy, and how releases reach PyPI (new entry 16). The README's summary adds a line on releases.
 
-## 0.17.0
+## 0.17.0 (2026-11-10)
 
 Changes in behaviour, from the November architecture review. Upgrade notes are marked **Changed**.
 
