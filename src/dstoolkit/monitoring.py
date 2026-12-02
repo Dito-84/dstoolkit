@@ -267,7 +267,8 @@ def _numeric_shift(x: pd.Series, y: pd.Series) -> tuple[float, float]:
 def _category_shift(x: pd.Series, y: pd.Series) -> tuple[float, float, list[Any], float]:
     from scipy import stats
     before, after = x.astype(str).value_counts(), y.astype(str).value_counts()
-    new = [c for c in after.index if c not in before.index]           # most frequent first
+    # most frequent first, ties in value order, so the list is the same on every pandas version
+    new = sorted((c for c in after.index if c not in before.index), key=lambda c: (-int(after[c]), c))
     new_share = float(after[new].sum() / len(y))
     # Rare reference categories and new ones share one bin: a long tail of rare codes would
     # otherwise make the PSI move by chance alone.
