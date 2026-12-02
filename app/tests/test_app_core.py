@@ -150,6 +150,32 @@ def _csp() -> dict[str, list[str]]:
     return {d.split()[0]: d.split()[1:] for d in (part.strip() for part in content.split(";")) if d}
 
 
+def _visits(sep: str) -> str:
+    rows = [sep.join(["Name", "Smoker", "Admitted", "Fare"])]
+    rows += [sep.join([f"Pérez {i}", "yes" if i % 2 else "no", f"2024-01-{i % 28 + 1:02d}", f"{i * 1.5}"])
+             for i in range(60)]
+    return "\n".join(rows) + "\n"
+
+
+@pytest.mark.parametrize(("name", "data"), [
+    ("visits.csv", _visits(";").encode("utf-8")),        # semicolons, as European Excel writes
+    ("visits.tsv", _visits("\t").encode("utf-8")),
+    ("visits_win.csv", _visits(",").encode("cp1252")),   # Windows encoding (é)
+])
+def test_script_reads_the_file_the_way_the_app_did(tmp_path, name, data):
+    # Before 0.18.0 the script used plain pd.read_csv(name): one column for ; and tab files, and a
+    # UnicodeDecodeError for cp1252, so the downloaded script failed where the app had worked.
+    analysis = json.loads(app_core.analyze(name, data))
+    assert analysis["columns"] == 4
+    ids = [s["id"] for s in analysis["suggestions"] if s["actionable"]]
+    result = json.loads(app_core.clean(json.dumps(ids)))
+    (tmp_path / name).write_bytes(data)
+    (tmp_path / "script.py").write_text(result["script"], encoding="utf-8")
+    subprocess.run([sys.executable, "script.py"], cwd=tmp_path, check=True, capture_output=True)
+    from_script = pd.read_csv(tmp_path / result["clean_name"])
+    pd.testing.assert_frame_equal(from_script, pd.read_csv(pd.io.common.StringIO(result["csv"])))
+
+
 def test_page_has_no_inline_scripts():
     # the policy has no 'unsafe-inline' for scripts, so an inline <script> would be blocked
     import re

@@ -57,7 +57,7 @@ def test_notes_rows_at_the_end_are_found_left_out_and_dropped_first():
     assert los.missing == 0                                             # notes rows aren't counted as blanks
     code = r.code()
     lines = code.splitlines()
-    assert lines[3] == "df = df.drop(index=[200, 201])   # notes at the end of the file"
+    assert lines[3] == "df = df.iloc[:-2]   # the last 2 row(s): notes at the end of the file"
     assert lines[-1].startswith("df = dst.clean_column_names(df)")    # renamed last, after the old names are used
     scope = {"df": raw.copy()}
     exec(code, scope)
@@ -96,7 +96,7 @@ def test_pipeline_drops_notes_rows_before_the_split():
                        "y": rng.choice(["yes", "no"], n)})
     raw = pd.read_csv(io.StringIO(df.to_csv(index=False) + "Totals,,\n"))
     code = dst.profile(raw, charts=False, related=False, target="y").pipeline()
-    assert code.index("df = df.drop(index=[300])") < code.index("X = df[")
+    assert code.index("df = df.iloc[:-1]") < code.index("X = df[")
     scope = {"df": raw.copy()}
     exec(code, scope)
     assert len(scope["X"]) == 300
