@@ -95,8 +95,9 @@ DateOrder = Literal["day_first", "month_first", "ambiguous", "conflict", "none"]
 DOB_NAME_HINTS = ("dob", "date_of_birth", "dateofbirth", "birth_date", "birthdate", "birthday")
 
 # Names of identifier columns stored as numbers: patient_id, MRN, "zip code", PatientID. Whole words only,
-# so "paid" or "valid" don't count.
-NUMERIC_ID_NAME = re.compile(r"(^|[_\s])(id|code|zip|zipcode|postal|phone|ccn|npi|mrn|ssn|account)($|[_\s])",
+# so "paid" or "valid" don't count. Not "code" on its own: triage_code or admission_type_code are categories
+# stored as numbers; a code column that is a numbering (1001, 1002, ...) is still found by its values.
+NUMERIC_ID_NAME = re.compile(r"(^|[_\s])(id|zip|zipcode|postal|phone|ccn|npi|mrn|ssn|account)($|[_\s])",
                              re.IGNORECASE)
 NUMERIC_ID_CAMEL = re.compile(r"[a-z0-9](Id|ID)$")
 ID_MIN_DISTINCT = 50          # a column of whole numbers this distinct...

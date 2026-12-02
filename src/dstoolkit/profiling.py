@@ -1006,7 +1006,36 @@ def _footer_rows(df: pd.DataFrame) -> list[Any]:
     body = sparse[: rows - n]
     if n == 0 or n > max(1, min(FOOTER_MAX_ROWS, rows // 10)) or body.mean() > 0.02:
         return []
+    # Sparse isn't enough: the newest records of a sorted export are often incomplete (an ID and a date,
+    # results pending). Notes have words where the rest of their column has none, or read like a sentence.
+    data = df.iloc[: rows - n]
+    tail = df.iloc[rows - n:]
+    for position in range(n):
+        values = tail.iloc[position]
+        cells = [(i, v) for i, v in enumerate(values.to_numpy()) if not _blank(v)]
+        if cells and not any(_reads_like_a_note(v, data.iloc[:, i]) for i, v in cells):
+            return []
     return list(df.index[rows - n:])
+
+
+def _blank(value: Any) -> bool:
+    return value is None or (pd.api.types.is_scalar(value) and bool(pd.isna(value)))
+
+
+def _reads_like_a_note(value: Any, column: pd.Series) -> bool:
+    """True for text with letters that doesn't look like the column's data: words in a column of numbers or
+    dates ("Source: hospital export" under patient numbers), or a sentence among short labels."""
+    if not isinstance(value, str) or not re.search(r"[^\W\d_]", value):
+        return False
+    present = column.dropna()
+    if present.empty or not (pd.api.types.is_object_dtype(present) or pd.api.types.is_string_dtype(present)):
+        return True                               # words under numbers, dates or True/False
+    text = present.astype(str).str.strip()
+    numbers = pd.to_numeric(text.str.replace(",", "", regex=False), errors="coerce").notna().mean()
+    if max(float(numbers), float(text.str.match(DATE_PATTERN).mean())) >= 0.9:
+        return True                               # a column of numbers or dates stored as text
+    words = len(value.split())
+    return words >= 3 and words > float(text.map(lambda v: len(v.split())).quantile(0.95))
 
 
 def _rule_label(r: Any) -> str:

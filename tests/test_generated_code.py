@@ -67,8 +67,8 @@ def test_notes_rows_are_dropped_by_position_when_labels_repeat():
     rng = np.random.default_rng(2)
     n = 40
     data = pd.DataFrame({"a": np.arange(n), "b": [f"x{i}" for i in range(n)], "c": rng.random(n)})
-    notes = pd.DataFrame({"a": [None], "b": ["Source: made-up export"], "c": [None]}, index=[5])
-    df = pd.concat([data, notes])
+    df = pd.DataFrame({"a": [*data["a"], None], "b": [*data["b"], "Source: made-up export"],
+                       "c": [*data["c"], None]}, index=[*range(n), 5])          # as pd.concat() without ignore_index
     report = dst.profile(df, charts=False, related=False)
     code = report.code()
     assert "df = df.iloc[:-1]   # the last 1 row(s): notes at the end of the file" in code
