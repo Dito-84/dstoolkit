@@ -375,6 +375,9 @@ def _stored(series: pd.Series) -> str:
         return "date"
     if isinstance(dtype, pd.StringDtype):
         return "text"
+    present = series.dropna()
+    if len(present) and pd.api.types.is_object_dtype(dtype) and all(isinstance(v, str) for v in present):
+        return "text"        # text in pandas 2's object columns, so checks behave as on pandas 3's str columns
     return "mixed"
 
 
@@ -394,6 +397,10 @@ def _compare(df: pd.DataFrame, name: str, left: Hashable, op: str, right: Hashab
     if "mixed" not in kinds and len(kinds) > 1:
         raise TypeError(f"Check {name!r}: {left!r} holds {words[_stored(a)]} and {right!r} holds "
                         f"{words[_stored(b)]}, which can't be compared")
+
+    if kinds == {"date"} and _has_tz(a) != _has_tz(b):
+        raise TypeError(f"Check {name!r}: the dates in {left!r} and {right!r} can't be compared; "
+                        "give both a time zone or neither")
 
     both = np.flatnonzero((a.notna() & b.notna()).to_numpy(dtype=bool))
     av = a.iloc[both].reset_index(drop=True)
@@ -433,6 +440,8 @@ def _compare_values(x: Any, y: Any, op: str) -> str | None:
         else:
             return f"can't compare {_describe(x)} with {_describe(y)}"
     else:
+        if _is_date(x) and _is_date(y) and (pd.Timestamp(x).tz is None) != (pd.Timestamp(y).tz is None):
+            return "can't compare dates with and without a time zone"
         try:
             holds = (_key(x) == _key(y)) == (op == "==")
         except TypeError:
@@ -808,6 +817,10 @@ def _show(v: Any) -> str:
     if isinstance(v, pd.Timestamp):
         return str(v.date()) if v == v.normalize() and v.tz is None else str(v)
     return repr(v)
+
+
+def _has_tz(series: pd.Series) -> bool:
+    return isinstance(series.dtype, pd.DatetimeTZDtype)
 
 
 def _can_hold_text(series: pd.Series) -> bool:

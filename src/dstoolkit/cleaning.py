@@ -89,6 +89,8 @@ BLANK_WORDS = frozenset({"", "n/a", "na", "nan", "none", "null"})
 # Dates whose first two parts are day and month in some order (01/02/2020, 31-1-20),
 # and dates that start with a four-digit year (2020-01-31), which are always year-month-day
 NUMERIC_DATE = re.compile(r"^\s*(\d{1,2})[-/](\d{1,2})[-/]\d{2,4}\b")
+TWO_DIGIT_YEAR = re.compile(r"^\s*\d{1,2}[-/]\d{1,2}[-/]\d{2}(?!\d)")    # 01/02/68: pandas picks the century
+OFFSET_TAIL = re.compile(r"\s*(z|[+-]\d{2}:?\d{2})$", re.IGNORECASE)
 YEAR_FIRST = re.compile(r"^\s*\d{4}[-/]")
 DateOrder = Literal["day_first", "month_first", "ambiguous", "conflict", "none"]
 
@@ -371,6 +373,11 @@ def to_datetime_columns(df: pd.DataFrame, columns: Sequence[str] | None = None, 
         converted.append(col)
         if offsets == "many":
             utc_read.append(col)
+        short = int(present.str.match(TWO_DIGIT_YEAR).sum())
+        if short:
+            notes.append(f"{short} value(s) in {col!r} have two-digit years, read as 20xx up to "
+                         f"{(pd.Timestamp.today().year + 50) % 100:02d} and 19xx after (pandas' rule); "
+                         f"check birth dates")
         if failed:
             notes.append(f"{failed} value(s) in {col!r} couldn't be read as dates and are now missing")
     message = (f"Converted to dates: {', '.join(map(str, converted))}." if converted
@@ -381,7 +388,8 @@ def to_datetime_columns(df: pd.DataFrame, columns: Sequence[str] | None = None, 
     if utc_read:
         notes.append(f"Read {', '.join(map(repr, utc_read))} in UTC: the timestamps carry different UTC offsets "
                      f"(e.g. either side of a daylight-saving change), so one time zone keeps them comparable; "
-                     f"use .dt.tz_convert(...) for local times")
+                     f"convert to local time (.dt.tz_convert('America/New_York'), say) before taking dates, "
+                     f"weekdays or calendar days, which in UTC shift for evening times")
     _say(verbose, " ".join([message] + [n + "." for n in notes]))
     return result
 
@@ -969,6 +977,15 @@ def add_age_column(df: pd.DataFrame, dob_column: str | None = None,
         ref = pd.Series(pd.Timestamp(as_of) if as_of is not None else pd.Timestamp.today().normalize(),
                         index=df.index)
         ref_unread = 0
+    # 01/02/68 is read as 2068 (pandas picks the century); a birth date can't be after the date it's
+    # measured on, so a two-digit year that would be is read a century earlier
+    short_years = 0
+    if not pd.api.types.is_datetime64_any_dtype(df[dob_column]):
+        two_digit = df[dob_column].astype("string").str.match(TWO_DIGIT_YEAR).fillna(False).to_numpy(dtype=bool)
+        later = two_digit & (_naive(dob) > _naive(ref)).fillna(False).to_numpy(dtype=bool)
+        if later.any():
+            dob = dob.mask(later, dob - pd.DateOffset(years=100))
+            short_years = int(later.sum())
 
     before_birthday = (ref.dt.month < dob.dt.month) | ((ref.dt.month == dob.dt.month) & (ref.dt.day < dob.dt.day))
     age = (ref.dt.year - dob.dt.year - before_birthday.astype(int)).astype("Int64")
@@ -982,6 +999,9 @@ def add_age_column(df: pd.DataFrame, dob_column: str | None = None,
     else:
         result.insert(_position(result, dob_column) + 1, name, age)
         message = f"Added {name!r} from {dob_column!r}."
+    if short_years:
+        message += (f" Read {short_years} birth date(s) with two-digit years in the 1900s, since the 2000s "
+                    f"would be after the date age is measured at.")
     problems = [f"{n} {what}" for n, what in (
         (dob_unread, "birth date(s) couldn't be read"),
         (ref_unread, f"{as_of!r} date(s) couldn't be read"),
@@ -1043,6 +1063,11 @@ def add_days_between(df: pd.DataFrame, start: str, end: str, name: str | None = 
     return result
 
 
+def _naive(dates: pd.Series) -> pd.Series:
+    """Local wall-clock times without a time zone, so naive and time-zone-aware dates can be compared."""
+    return dates.dt.tz_localize(None) if isinstance(dates.dtype, pd.DatetimeTZDtype) else dates
+
+
 def _local_dates(dates: pd.Series) -> pd.Series:
     """Midnight of each date on its own calendar: dates with a time zone keep their local wall-clock
     date, so a daylight-saving change (a 23- or 25-hour day) can't shift a count of days."""
@@ -1057,7 +1082,11 @@ def _calendar_days(start: pd.Series, end: pd.Series) -> pd.Series:
 
 
 def _read_dates(series: pd.Series, name: Any) -> tuple[pd.Series, int]:
-    """(dates, how many non-blank values couldn't be read) for a date or date-text column."""
+    """(dates, how many non-blank values couldn't be read) for a date or date-text column, for calendar work.
+
+    Timestamps with different UTC offsets keep their own local date and time (the offset is dropped):
+    in UTC, an admission at 19:00 and a discharge at 21:00 on the same evening (UTC-4) fall on two
+    different days."""
     if pd.api.types.is_datetime64_any_dtype(series):
         return series, 0
     if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
@@ -1071,6 +1100,8 @@ def _read_dates(series: pd.Series, name: Any) -> tuple[pd.Series, int]:
     if order == "conflict":
         raise ValueError(f"{name!r} mixes day-first and month-first dates (e.g. {examples[0]!r} and "
                          f"{examples[1]!r}); convert it with to_datetime_columns(dayfirst=...) first")
+    if offsets == "many":
+        text, offsets = text.str.replace(OFFSET_TAIL, "", regex=True), "none"
     dates = _parse_dates(text, dayfirst=order == "day_first", offsets=offsets)
     return dates, int((text.notna() & dates.isna()).sum())
 

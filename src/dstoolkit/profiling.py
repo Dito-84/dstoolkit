@@ -54,6 +54,7 @@ from .cleaning import (
     _normalized,
     _offset_kind,
     _parse_dates,
+    _read_dates,
     _standard_spellings,
 )
 from .exploration import associations as _associations
@@ -855,7 +856,7 @@ def _readable_dates(df: pd.DataFrame, skip: Hashable) -> dict[str, pd.Series]:
             text = _normalized(series)
             order, _ = _date_order(text)
             if order != "conflict" and _offset_kind(text)[0] != "mixed":
-                found[str(col)] = _parse_dates(text, dayfirst=order == "day_first")
+                found[str(col)] = _read_dates(series, col)[0]     # local dates, as add_days_between() counts
     return found
 
 
@@ -922,8 +923,10 @@ def _profile_target(df: pd.DataFrame, target: Hashable, task: str,
         if not checks.empty:
             tested_dates = {_date_leak_column(c) for c in checks["column_2"]}
             untested = [c for c in untested if c not in tested_dates]
-            features = pd.concat([features, checks.assign(note=checks["note"].where(
-                checks["note"] != "", "date check"))], ignore_index=True)
+            dated = checks.assign(note=checks["note"].where(checks["note"] != "", "date check"))
+            # concat with an empty table changes result dtypes in pandas 3 (a FutureWarning on pandas 2)
+            features = dated.reset_index(drop=True) if features.empty else \
+                pd.concat([features, dated], ignore_index=True)
             features = features.iloc[features["strength"].abs().sort_values(ascending=False, kind="stable").index]
             features = features.reset_index(drop=True)
 
