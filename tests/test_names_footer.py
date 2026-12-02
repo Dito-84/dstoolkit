@@ -100,3 +100,30 @@ def test_pipeline_drops_notes_rows_before_the_split():
     scope = {"df": raw.copy()}
     exec(code, scope)
     assert len(scope["X"]) == 300
+
+
+def test_incomplete_newest_records_are_not_notes():
+    # Before 0.18.0 any sparse trailing rows counted as notes: the newest admissions of a file sorted by date,
+    # with only an ID and a date so far, were flagged "high" and dropped by the browser app's default plan.
+    rng = np.random.default_rng(3)
+    n = 500
+    df = pd.DataFrame({"admission_id": np.arange(n),
+                       "admitted": pd.date_range("2024-01-01", periods=n).strftime("%Y-%m-%d"),
+                       **{f"lab_{i}": rng.normal(size=n) for i in range(10)}})
+    df.loc[n - 8:, [f"lab_{i}" for i in range(10)]] = np.nan
+    assert not any(s.action == "drop_rows" for s in dst.profile(df, charts=False, related=False).suggestions)
+    text = df.astype(object).where(df.notna(), None)                        # the same, read as text
+    text["admission_id"] = text["admission_id"].astype(str)
+    assert not any(s.action == "drop_rows" for s in dst.profile(text, charts=False, related=False).suggestions)
+
+
+@pytest.mark.parametrize("note", ["Totals", "Source: made-up hospital export, 2024", "n/a = not recorded"])
+def test_notes_in_a_text_first_column_are_still_found(note):
+    rng = np.random.default_rng(4)
+    n = 200
+    df = pd.DataFrame({"name": [f"Patient {i}" for i in range(n)], "age": rng.integers(20, 90, n),
+                       "ward": rng.choice(["A", "B"], n), "score": rng.normal(size=n)})
+    raw = pd.read_csv(io.StringIO(df.to_csv(index=False) + f'"{note}",,,\n'))
+    found = [s for s in dst.profile(raw, charts=False, related=False).suggestions if s.action == "drop_rows"]
+    expected = note != "Totals"            # one word in a column of short names reads like a name, not a note
+    assert bool(found) is expected

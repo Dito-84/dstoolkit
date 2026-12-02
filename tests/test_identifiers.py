@@ -27,6 +27,10 @@ rng = np.random.default_rng(0)
     ("valid", [0, 1, 1], False),
     ("patient_id", [1.5, 2.0, 3.0], False),                       # not whole numbers
     ("age", np.linspace(0, 100, 200), False),
+    ("zip code", [33901, 33902, 33901], True),
+    ("triage_code", rng.integers(1, 6, 200), False),             # 0.18.0: a category stored as numbers
+    ("admission_type_code", [1, 2, 3, 1, 2], False),
+    ("provider_code", np.arange(1000, 1200), True),               # a code that is a numbering: found by its values
 ])
 def test_numeric_identifier(name, values, expected):
     assert _is_numeric_identifier(pd.Series(values, name=name)) is expected
@@ -134,3 +138,19 @@ def test_psi_for_a_brand_new_code_depends_on_the_rows():
     ref = pd.DataFrame({"code": ["A"] * 100})
     cur = pd.DataFrame({"code": ["A"] * 50 + ["B"] * 50})
     assert dst.compare(ref, cur, verbose=False)["status"].iloc[0] == "major"
+
+
+def test_compare_and_pipeline_keep_numeric_code_columns():
+    # Before 0.18.0, "code" in the name made any whole-number column an identifier: a flipped triage
+    # distribution was "stable", and pipeline() left the column out of the features.
+    r = np.random.default_rng(5)
+    ref = pd.DataFrame({"triage_code": r.choice([1, 2, 3, 4, 5], 2000, p=[.6, .2, .1, .05, .05])})
+    cur = pd.DataFrame({"triage_code": r.choice([1, 2, 3, 4, 5], 2000, p=[.05, .05, .1, .2, .6])})
+    row = dst.compare(ref, cur, verbose=False).set_index("column").loc["triage_code"]
+    assert row["status"] == "major" and row["kind"] == "number"
+    n = 600
+    code = r.choice([1, 2, 3, 4, 5], n)
+    df = pd.DataFrame({"triage_code": code, "age": r.normal(60, 10, n), "y": (code >= 4).astype(int)})
+    report = dst.profile(df, charts=False, related=False, target="y")
+    assert not next(c for c in report.columns if c.name == "triage_code").identifier
+    assert "X = df[['triage_code', 'age']]" in report.pipeline()
