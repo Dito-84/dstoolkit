@@ -464,7 +464,10 @@ def _standard_spellings(values: pd.Series) -> tuple[list[str], int]:
     once, then compares only the distinct spellings, so a column with millions of
     rows but a few thousand distinct values stays fast.
     """
-    counts = values.dropna().astype(str).value_counts()     # most common first
+    text = values.dropna().astype(str)
+    # most common first; a tie goes to the spelling seen first in the data, so the choice doesn't depend on
+    # how a pandas version orders equal counts
+    counts = text.value_counts().reindex(pd.unique(text)).sort_values(ascending=False, kind="stable")
     spellings: dict[str, Any] = {}
     seen: Counter[str] = Counter()
     for spelling in counts.index:
@@ -655,6 +658,16 @@ def _fill_numeric(series: pd.Series, values: Any) -> tuple[pd.Series, bool]:
     return series.fillna(values), False
 
 
+def _fill_keeping_type(series: pd.Series, value: Any) -> pd.Series:
+    """series.fillna(value), keeping an object column object: pandas 2 quietly turned an object column of
+    numbers into float64 when filling it, pandas 3 doesn't."""
+    if not pd.api.types.is_object_dtype(series.dtype):
+        return series.fillna(value)
+    filled = series.copy()      # not fillna(): on pandas 2 it downcasts object columns (with a FutureWarning)
+    filled[series.isna().to_numpy()] = value
+    return filled
+
+
 def _knn_fill(result: pd.DataFrame, targets: list[str], features: list[str],
               n_neighbors: int) -> tuple[pd.DataFrame, list[str]]:
     """Estimate gaps in `targets` from the most similar rows. Returns (estimates, columns left empty).
@@ -753,11 +766,11 @@ def fill_missing(df: pd.DataFrame, numeric: NumericFill | None = "mean",
                 mode = result[col].mode(dropna=True)
                 if mode.empty:
                     continue  # column is entirely empty; nothing to copy from
-                result[col] = result[col].fillna(mode.iloc[0])
+                result[col] = _fill_keeping_type(result[col], mode.iloc[0])
             else:
                 if isinstance(result[col].dtype, pd.CategoricalDtype) and "Missing" not in result[col].cat.categories:
                     result[col] = result[col].cat.add_categories("Missing")
-                result[col] = result[col].fillna("Missing")
+                result[col] = _fill_keeping_type(result[col], "Missing")
 
     done = {c: int(filled[c] - result[c].isna().sum()) for c in num_cols + cat_cols}
     done = {c: n for c, n in done.items() if n}

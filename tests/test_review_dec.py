@@ -144,3 +144,96 @@ def test_compare_flags_a_column_with_no_reference_values():
     blank = pd.DataFrame({"x": pd.Series([np.nan] * 50, dtype=float)})      # all blank: the blanks rule says major
     row = dst.compare(blank, cur, verbose=False).set_index("column").loc["x"]
     assert row["status"] == "major" and "no values in the reference data" in row["issues"]
+
+
+# ---------- second scan ----------
+
+@pytest.mark.parametrize("chart", ["show_histogram", "show_distribution", "show_density", "show_distribution_profile"])
+@pytest.mark.parametrize("values", [[np.nan] * 5, [], [1.0]])
+def test_charts_explain_when_there_is_nothing_to_draw(chart, values):
+    # Before 0.18.0: KeyError: 0, "zero-size array to reduction operation" or SciPy's "dataset input should have
+    # multiple elements"
+    pytest.importorskip("matplotlib")
+    series = pd.Series(values, dtype=float, name="x")
+    if values == [1.0] and chart in ("show_histogram", "show_distribution"):
+        assert getattr(dst, chart)(series) is not None                 # one value is a histogram
+        return
+    with pytest.raises(ValueError, match="needs at least"):
+        getattr(dst, chart)(series)
+
+
+@pytest.mark.parametrize("chart", ["show_histogram", "show_distribution", "show_density", "show_distribution_profile",
+                                   "show_eda_table"])
+def test_charts_draw_true_false_as_1_and_0(chart):
+    pytest.importorskip("matplotlib")
+    assert getattr(dst, chart)(pd.Series([True, False, True, True] * 5, name="flag")) is not None
+
+
+def test_charts_point_text_to_show_counts():
+    pytest.importorskip("matplotlib")
+    with pytest.raises(TypeError, match="show_counts"):
+        dst.show_histogram(pd.Series(["a", "b", "a"], name="ward"))
+    with pytest.raises(ValueError, match="no values to count"):
+        dst.show_counts(pd.Series([], dtype=object, name="ward"))
+
+
+def test_fit_line_needs_two_different_x_values_on_every_scipy_version():
+    with pytest.raises(ValueError, match="two different x values"):
+        dst.fit_line(pd.Series([1.0] * 10), pd.Series(np.arange(10.0)))
+
+
+def test_category_encoder_groups_rare_values_of_a_category_column():
+    # Before 0.18.0: "Cannot setitem on a Categorical with a new category (Other)", even on the training data,
+    # so a pipeline() script failed on columns stored as category (e.g. after dst.to_category())
+    pytest.importorskip("sklearn")
+    r = np.random.default_rng(7)
+    train = pd.DataFrame({"ward": pd.Categorical(r.choice(list("ABCDEFG"), 200, p=[.5, .2, .1, .1, .05, .03, .02]))})
+    encoder = dst.CategoryEncoder({"ward": "label"}, min_frequency=0.05).fit(train)
+    assert set(encoder.transform(train)["ward_label"].dropna()) <= set(range(len(encoder.categories_["ward"])))
+    new = pd.DataFrame({"ward": pd.Categorical(["A", "Z", None])})
+    out = dst.CategoryEncoder(["ward"], min_frequency=0.05).fit(train).transform(new)
+    assert out["ward_Other"].tolist() == [0, 1, 0]          # the unseen "Z" joins "Other"; a blank is 0 everywhere
+
+
+def test_notes_under_true_false_values_are_found():
+    r = np.random.default_rng(8)
+    n = 60
+    df = pd.DataFrame({"flag": pd.Series([True, False] * (n // 2) + ["Totals"], dtype=object),
+                       "x": [*r.random(n), np.nan], "z": [*r.random(n), np.nan]})
+    assert any(s.action == "drop_rows" for s in dst.profile(df, charts=False, related=False).suggestions)
+
+
+def test_compare_lists_a_repeated_column_once():
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0]})
+    assert dst.compare(df, df, columns=["a", "a"], verbose=False)["column"].tolist() == ["a"]
+
+
+# ---------- third scan: the same answer on pandas 2 and 3 ----------
+
+def test_tied_spellings_keep_the_one_seen_first():
+    # pandas 2 and 3 order equal counts differently, so the "most common" spelling of a tie (and so the
+    # cleaned values) depended on the pandas version
+    df = pd.DataFrame({"sex": ["female", "FEMALE", "Male", "FEMALE", "female", "Male"]})
+    report = dst.profile(df, charts=False, related=False)
+    labels = next(s for s in report.suggestions if s.action == "standardize").options["labels"]
+    assert list(labels) == ["Male", "female"]                   # "female" and "FEMALE" tie at 2; "female" is first
+    from dstoolkit.cleaning import _standard_spellings
+    other_order = pd.Series(["FEMALE", "female", "Male", "female", "FEMALE", "Male"])
+    assert _standard_spellings(other_order)[0] == ["FEMALE", "Male"]          # here "FEMALE" comes first
+
+
+def test_new_values_with_equal_counts_are_listed_in_value_order():
+    ref = pd.DataFrame({"code": ["A"] * 40})
+    cur = pd.DataFrame({"code": ["A"] * 20 + ["Q", "B", "M", "Q", "B", "M"] * 2})
+    row = dst.compare(ref, cur, verbose=False).set_index("column").loc["code"]
+    assert row["new_categories"] == ["B", "M", "Q"]
+
+
+def test_filling_an_object_column_keeps_it_object():
+    # pandas 2 turned this column into float64 while filling it; pandas 3 kept it object
+    df = pd.DataFrame({"v": pd.Series([3.5, None, 3.5, 2, 3.5], dtype=object), "x": [1.0, 2, 3, 4, 5]})
+    out = dst.fill_missing(df, verbose=False)
+    assert out["v"].dtype == object and out["v"].tolist() == [3.5, 3.5, 3.5, 2, 3.5]
+    pytest.importorskip("sklearn")
+    filled = dst.MissingFiller().fit(df).transform(df)
+    assert filled["v"].dtype == object
