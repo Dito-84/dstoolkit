@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(not (ROOT / ".github").is_dir(), reason="needs the repository's .github folder")
 
 
-def _ci_check_names() -> set[str]:
-    """Check names GitHub shows for .github/workflows/ci.yml (job name, or id, plus matrix values)."""
-    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+def _ci_check_names(workflow: str = "ci.yml") -> set[str]:
+    """Check names GitHub shows for a workflow's jobs (job name, or id, plus matrix values)."""
+    text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
     jobs = re.split(r"\n  (?=[\w-]+:\n)", text.split("\njobs:\n", 1)[1])
     names = set()
     for job in jobs:
@@ -35,8 +35,8 @@ def test_ruleset_requires_exactly_the_checks_ci_runs():
     ruleset = json.loads((ROOT / ".github" / "rulesets" / "protect-main.json").read_text(encoding="utf-8"))
     rules = {r["type"]: r.get("parameters", {}) for r in ruleset["rules"]}
     required = {c["context"] for c in rules["required_status_checks"]["required_status_checks"]}
-    assert required == _ci_check_names() == {
-        "test (3.10)", "test (3.13)", "test (3.14)", "test (minimum versions)", "browser-app"}
+    assert required == _ci_check_names() | _ci_check_names("secret-scan.yml") == {
+        "test (3.10)", "test (3.13)", "test (3.14)", "test (minimum versions)", "browser-app", "secret-scan"}
     assert rules["pull_request"]["allowed_merge_methods"] == ["squash"]
 
 
@@ -56,3 +56,12 @@ def test_publish_checks_the_release_before_uploading():
     positions = [build.find(step) for step in steps]
     assert -1 not in positions and positions == sorted(positions), positions   # every check before the build
     assert "fetch-depth: 0" in build
+
+
+def test_secret_scan_covers_full_history_read_only_with_a_pinned_scanner():
+    text = (ROOT / ".github" / "workflows" / "secret-scan.yml").read_text(encoding="utf-8")
+    assert "permissions:\n  contents: read\n" in text
+    assert "fetch-depth: 0" in text and '--log-opts="--all"' in text and "--redact" in text
+    assert re.search(r'GITLEAKS_SHA256: "[0-9a-f]{64}"', text)
+    assert "sha256sum --check --strict" in text and "checksums.txt" in text
+    assert "schedule:" in text and "pull_request:" in text

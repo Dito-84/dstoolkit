@@ -31,7 +31,8 @@
           { "context": "test (3.13)", "integration_id": 15368 },
           { "context": "test (3.14)", "integration_id": 15368 },
           { "context": "test (minimum versions)", "integration_id": 15368 },
-          { "context": "browser-app", "integration_id": 15368 }
+          { "context": "browser-app", "integration_id": 15368 },
+          { "context": "secret-scan", "integration_id": 15368 }
         ]
       }
     }
